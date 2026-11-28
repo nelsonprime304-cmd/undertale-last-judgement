@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>UNDERTALE: LAST JUDGEMENT — Sans POV &amp; Multiverso</title>
+    <meta
+      name="description"
+      content="Juega la batalla de Sans desde el POV de Sans contra un Frisk con IA adaptativa que recuerda cada muerte hasta el último aliento. Incluye Modo Juicio, Modo Sandbox y Editor de Patrones."
+    />
+    <link rel="stylesheet" href="./styles/main.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Pantalla de Título / Navegación Principal -->
+      <section id="screen-title" class="screen screen-title" aria-label="Menú principal">
+        <div class="title-corridor-backdrop" aria-hidden="true"></div>
+        <div class="title-card">
+          <p class="title-code" id="title-timeline-code">INSTANCIA PRINCIPAL · LT-000</p>
+          <h1 class="game-title">UNDERTALE:<br /><span>LAST JUDGEMENT</span></h1>
+          <p class="title-subtitle">
+            * ponte en los huesos de sans.<br />
+            * elimina al humano en cada intento... hasta el último aliento.
+          </p>
+
+          <div class="title-menu" role="navigation" aria-label="Modos de juego">
+            <button id="btn-play-judgement" class="ut-btn ut-btn-primary" type="button">
+              <span class="ut-soul-dot" aria-hidden="true">♥</span>
+              <span>MODO JUICIO (HISTORIA)</span>
+              <small>Resets + IA Adaptativa + Último Aliento</small>
+            </button>
+            <button id="btn-play-sandbox" class="ut-btn" type="button">
+              <span class="ut-soul-dot" aria-hidden="true">♥</span>
+              <span>MODO SANDBOX</span>
+              <small>Personaliza HP, IA de Frisk, caja y fases</small>
+            </button>
+            <button id="btn-open-editor" class="ut-btn" type="button">
+              <span class="ut-soul-dot" aria-hidden="true">♥</span>
+              <span>EDITOR DE PATRONES EN LA CAJA</span>
+              <small>Diseña combos y pruébalos contra la IA</small>
+            </button>
+            <div class="title-secondary-row">
+              <button id="btn-open-journal" class="ut-btn ut-btn-compact" type="button">
+                DIARIO DE RESETS &amp; LORE
+              </button>
+              <button id="btn-open-breaches" class="ut-btn ut-btn-compact" type="button">
+                BRECHAS MULTIVERSO (AUs)
+              </button>
+            </div>
+          </div>
+
+          <div class="title-stats-strip" id="title-stats-strip"></div>
+
+          <div class="title-controls-note">
+            <span><strong>PC:</strong> 1–6 Arsenal · Clic/Arrastra en Caja · WASD Soul Slam · Espacio Esquivar · Q Menú · E Perdón · V Tema</span>
+            <span><strong>Móvil/Tablet:</strong> Toca/Arrastra en la caja + HUD táctil dedicado</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Escena de Combate POV Sans -->
+      <section id="screen-battle" class="screen screen-battle hidden" aria-label="Combate POV Sans">
+        <div id="battle-top-bar" class="battle-top-bar"></div>
+        <div class="battle-stage-wrap">
+          <canvas id="battle-canvas" width="960" height="640"></canvas>
+          <div id="battle-overlay-banner" class="battle-overlay-banner hidden"></div>
+        </div>
+        <div id="touch-controls-mount" class="touch-controls-mount"></div>
+        <div id="battle-hud-mount" class="battle-hud-mount"></div>
+      </section>
+
+      <!-- Modales / Pantallas Secundarias -->
+      <section id="screen-editor" class="screen screen-modal hidden" aria-label="Editor de Patrones"></section>
+      <section id="screen-sandbox" class="screen screen-modal hidden" aria-label="Configuración Sandbox"></section>
+      <section id="screen-journal" class="screen screen-modal hidden" aria-label="Diario de Resets y Lore"></section>
+      <section id="screen-breaches" class="screen screen-modal hidden" aria-label="Brechas Multiverso"></section>
+      <div id="pause-modal" class="pause-modal hidden" role="dialog" aria-modal="true" aria-label="Pausa"></div>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
