@@ -99,7 +99,7 @@ function createDialogueState(line: DialogueLine): DialogueBoxState {
     visibleChars: 0,
     charTimer: 0,
     glitch: Boolean(line.glitch),
-    duration: line.duration ?? Math.max(2.6, 1.5 + line.text.length * 0.03),
+    duration: line.duration ?? Math.max(3.2, 1.8 + line.text.length * 0.028),
     elapsed: 0,
   };
 }
@@ -219,6 +219,10 @@ export function createInitialBattleState(options: CreateBattleStateOptions = {})
       dodgeFeedback: '',
       dodgeFeedbackTimer: 0,
       lastDodgeDir: 0,
+      telegraphTimer: 0,
+      earlyStumbleLockout: 0,
+      breatherTimer: 0,
+      slowNextSlash: false,
     },
     lastBreath: {
       active: false,
@@ -269,6 +273,8 @@ export class BattleEngine {
   private state: BattleState;
   private pendingMenuAction: FriskMenuAction | null = null;
   private lastBreathOverloadLineShown = false;
+  private sansTurnGraceTimer = 0;
+  private breathUsedThisTurn = false;
 
   constructor(bus: EventBus, saveData?: TimelineSaveData) {
     this.bus = bus;
@@ -283,12 +289,14 @@ export class BattleEngine {
         }
       : createDefaultSaveData();
 
+    const initialRound = Math.max(1, this.saveData.metrics.totalResets + 1);
     this.patternLibrary = new PatternLibrary(this.saveData.customPatternsJson);
     this.brain = new FriskBrain(0, this.saveData.aiMemoryJson);
+    this.brain.resetForNewAttempt(true, initialRound);
     this.state = this.buildFreshRoundState(
       'judgement',
       DEFAULT_SANDBOX_CONFIG,
-      Math.max(1, this.saveData.metrics.totalResets + 1),
+      initialRound,
     );
     this.startIntroSequence();
   }
@@ -354,20 +362,22 @@ export class BattleEngine {
       ...(sandboxConfig ?? {}),
     };
 
+    const roundNumber =
+      mode === 'judgement' ? Math.max(1, this.saveData.metrics.totalResets + 1) : 1;
+
     if (mode === 'sandbox') {
       this.brain.resetForNewAttempt(false);
       this.brain.setBaseAiLevel(mergedSandbox.initialAiLevel);
     } else {
-      this.brain.resetForNewAttempt(true);
+      this.brain.resetForNewAttempt(true, roundNumber);
       this.brain.setBaseAiLevel(0);
     }
-
-    const roundNumber =
-      mode === 'judgement' ? Math.max(1, this.saveData.metrics.totalResets + 1) : 1;
 
     this.state = this.buildFreshRoundState(mode, mergedSandbox, roundNumber);
     this.pendingMenuAction = null;
     this.lastBreathOverloadLineShown = false;
+    this.sansTurnGraceTimer = 0;
+    this.breathUsedThisTurn = false;
 
     if (mode === 'sandbox' && mergedSandbox.startInLastBreath) {
       activateLastBreath(this.state, this.bus);
@@ -420,7 +430,9 @@ export class BattleEngine {
         return this.handleSkipDialogue();
 
       case 'cast_bone': {
-        if (s.phase === 'intro') this.enterSansTurn(true);
+        if (this.isAdvanceableDialoguePhase(s.phase)) {
+          return this.handleSkipDialogue();
+        }
         if (s.phase !== 'sans_turn') return false;
 
         const tool: CastTool =
@@ -439,7 +451,9 @@ export class BattleEngine {
       }
 
       case 'cast_blaster': {
-        if (s.phase === 'intro') this.enterSansTurn(true);
+        if (this.isAdvanceableDialoguePhase(s.phase)) {
+          return this.handleSkipDialogue();
+        }
         if (s.phase !== 'sans_turn') return false;
 
         if (!this.canUseTool('blaster', TOOL_COSTS.blaster)) return false;
@@ -454,7 +468,9 @@ export class BattleEngine {
       }
 
       case 'cast_soul_slam': {
-        if (s.phase === 'intro') this.enterSansTurn(true);
+        if (this.isAdvanceableDialoguePhase(s.phase)) {
+          return this.handleSkipDialogue();
+        }
         if (s.phase !== 'sans_turn') return false;
 
         if (!this.canUseTool('soul_slam', TOOL_COSTS.soul_slam)) return false;
@@ -475,7 +491,9 @@ export class BattleEngine {
       }
 
       case 'cast_pattern': {
-        if (s.phase === 'intro') this.enterSansTurn(true);
+        if (this.isAdvanceableDialoguePhase(s.phase)) {
+          return this.handleSkipDialogue();
+        }
         if (s.phase !== 'sans_turn') return false;
         if (s.activePattern) return false;
 
@@ -521,27 +539,31 @@ export class BattleEngine {
       }
 
       case 'take_breath': {
-        if (s.phase !== 'sans_turn') return false;
+        if (s.phase !== 'sans_turn' || this.breathUsedThisTurn) return false;
+        this.breathUsedThisTurn = true;
         s.sans.stamina = Math.min(s.sans.maxStamina, s.sans.stamina + SANS_BREATH_STAMINA_GAIN);
-        s.sans.fatigue = Math.max(0, s.sans.fatigue - 14);
+        s.sans.fatigue = Math.max(0, s.sans.fatigue - 20);
         s.sans.breathsTaken += 1;
+        s.sans.cooldownGlobal = 0.55;
+        s.defense.slowNextSlash = true;
         s.sans.expression = s.lastBreath.active ? 'last_breath' : 'sweat';
 
         spawnFloatingText(
           s,
-          `+${SANS_BREATH_STAMINA_GAIN} ESTAMINA`,
+          `+${SANS_BREATH_STAMINA_GAIN} EN · REFLEJOS+`,
           FRISK_STAGE_CENTER_X,
           FRISK_STAGE_CENTER_Y + 34,
           '#66e6ff',
           1.0,
-          0.9,
+          1.0,
         );
         this.setDialogue({
           speaker: 'sans',
-          text: 'huff... dame un segundo para recuperar el aliento.',
-          duration: 2.0,
+          text: 'huff... respiro hondo. el próximo golpe vendrá más lento.',
+          duration: 2.2,
         });
-        this.endSansTurnAndEnterFriskMenu();
+        // Transición suave: deja que los proyectiles/Blasters activos terminen sin corte abrupto
+        s.turnTimeLeft = Math.min(s.turnTimeLeft, 0.45);
         return true;
       }
 
@@ -558,11 +580,12 @@ export class BattleEngine {
           return res.handled;
         }
 
-        // Ergonomía: Espacio/Enter/Z también permite avanzar diálogos de intro/muerte
+        // Ergonomía: Espacio/Enter/Z/Botón Continuar avanza diálogos de intro, piedad, muerte o cinemática
         if (
           s.phase === 'intro' ||
-          (s.phase === 'frisk_dead' && s.phaseTimer >= 0.7) ||
-          (s.phase === 'last_breath_cinematic' && s.phaseTimer >= 1.2)
+          (s.phase === 'mercy_offer' && s.phaseTimer >= 0.4) ||
+          (s.phase === 'frisk_dead' && s.phaseTimer >= 0.5) ||
+          (s.phase === 'last_breath_cinematic' && s.phaseTimer >= 0.6)
         ) {
           return this.handleSkipDialogue();
         }
@@ -575,13 +598,15 @@ export class BattleEngine {
       }
 
       case 'restart_round': {
-        this.brain.resetForNewAttempt(true);
+        this.brain.resetForNewAttempt(true, s.mode === 'judgement' ? s.roundNumber : undefined);
         const curMode = s.mode;
         const curSandbox = { ...s.sandbox };
         const curRound = s.roundNumber;
         this.state = this.buildFreshRoundState(curMode, curSandbox, curRound);
         this.pendingMenuAction = null;
         this.lastBreathOverloadLineShown = false;
+        this.sansTurnGraceTimer = 0;
+        this.breathUsedThisTurn = false;
         this.startIntroSequence();
         return true;
       }
@@ -627,7 +652,9 @@ export class BattleEngine {
     switch (s.phase) {
       case 'intro': {
         updateAttacksAndCollisions(s, null, this.bus, dt);
-        if (s.phaseTimer >= 2.75) {
+        const introLen = s.dialogue?.fullText.length ?? 0;
+        const introMinDuration = Math.max(4.6, introLen * 0.028 + 1.8);
+        if (s.phaseTimer >= introMinDuration) {
           this.enterSansTurn(false);
         }
         break;
@@ -759,11 +786,14 @@ export class BattleEngine {
 
   private enterSansTurn(silent = false): void {
     const s = this.state;
+    this.sansTurnGraceTimer = 0;
+    this.breathUsedThisTurn = false;
     s.phase = 'sans_turn';
     s.phaseTimer = 0;
     s.turnTimeLeft = s.turnDuration;
     s.totalDamageDealtThisTurn = 0;
     s.castHistoryThisTurn = [];
+    s.aimPreview.active = false;
     s.sans.mercyTrapOffered = false;
     s.sans.specialAttackReady = s.turnNumber >= 4 || s.lastBreath.active;
     s.targetBox = makeCenteredBox(s.sandbox.boxWidth, s.sandbox.boxHeight);
@@ -816,8 +846,15 @@ export class BattleEngine {
       return;
     }
 
-    // 4. Fin del turno ofensivo -> Frisk navega su menú
+    // 4. Fin del turno ofensivo -> dar hasta 0.95s de gracia para que terminen los Blasters cargando/disparando
     if (s.turnTimeLeft <= 0) {
+      const hasLiveBlaster = s.blasters.some(
+        (b) => b.state === 'charging' || b.state === 'firing',
+      );
+      if (hasLiveBlaster && this.sansTurnGraceTimer < 0.95) {
+        this.sansTurnGraceTimer += dt;
+        return;
+      }
       this.endSansTurnAndEnterFriskMenu();
     }
   }
@@ -826,7 +863,8 @@ export class BattleEngine {
     const s = this.state;
     this.brain.onTurnEnd(s);
 
-    // Limpiamos proyectiles de la caja para pasar al menú de Frisk
+    // Limpiamos proyectiles y preview de puntería al salir del turno de Sans
+    s.aimPreview.active = false;
     s.activePattern = null;
     s.bones = [];
     s.blasters = [];
@@ -926,6 +964,7 @@ export class BattleEngine {
 
   private enterMercyOffer(): void {
     const s = this.state;
+    s.aimPreview.active = false;
     s.sans.mercyTrapOffered = true;
     s.activePattern = null;
     s.bones = [];
@@ -1022,6 +1061,7 @@ export class BattleEngine {
 
   private enterFriskAttack(isFeint: boolean, isDoubleSlash: boolean): void {
     const s = this.state;
+    s.aimPreview.active = false;
     s.phase = 'frisk_attack';
     s.phaseTimer = 0;
     startFriskSlash(s, isFeint, isDoubleSlash, this.bus);
@@ -1047,9 +1087,9 @@ export class BattleEngine {
     }
 
     s.turnNumber += 1;
-    // Regeneración táctica de Estamina entre turnos (menor cuando la fatiga es alta)
-    const fatiguePenalty = Math.floor(s.sans.fatigue * 0.06);
-    const regen = Math.max(8, SANS_STAMINA_REGEN_PER_TURN - fatiguePenalty);
+    // Regeneración táctica de Estamina entre turnos (mínimo 14 incluso con fatiga alta)
+    const fatiguePenalty = Math.floor(s.sans.fatigue * 0.08);
+    const regen = Math.max(14, SANS_STAMINA_REGEN_PER_TURN - fatiguePenalty);
     s.sans.stamina = Math.min(s.sans.maxStamina, s.sans.stamina + regen);
 
     this.enterSansTurn(false);
@@ -1057,6 +1097,7 @@ export class BattleEngine {
 
   private handleSansLethalHit(): void {
     const s = this.state;
+    s.aimPreview.active = false;
     const triggerLB = canTriggerLastBreath(s);
     this.bus.emit('sansHit', { lethal: true, triggerLastBreath: triggerLB });
 
@@ -1085,6 +1126,7 @@ export class BattleEngine {
       return;
     }
 
+    s.aimPreview.active = false;
     s.frisk.hp = 0;
     s.frisk.kr = 0;
     s.frisk.pose = 'dead';
@@ -1147,6 +1189,7 @@ export class BattleEngine {
 
   private enterResetTransition(): void {
     const s = this.state;
+    s.aimPreview.active = false;
     s.phase = 'reset_transition';
     s.phaseTimer = 0;
     s.flashColor = 'rgba(255, 255, 255, 0.65)';
@@ -1176,8 +1219,8 @@ export class BattleEngine {
     const nextTension = clamp(prev.temporalTension + 16, 0, 100);
     this.saveData.metrics.temporalTension = Math.round(nextTension);
 
-    // Frisk conserva toda su memoria adaptativa pero recarga inventario y vida
-    this.brain.resetForNewAttempt(true);
+    // Frisk conserva toda su memoria adaptativa pero recarga inventario escalado por ronda y vida
+    this.brain.resetForNewAttempt(true, prev.mode === 'judgement' ? nextRound : undefined);
 
     this.state = createInitialBattleState({
       mode: prev.mode,
@@ -1189,6 +1232,8 @@ export class BattleEngine {
     });
     this.pendingMenuAction = null;
     this.lastBreathOverloadLineShown = false;
+    this.sansTurnGraceTimer = 0;
+    this.breathUsedThisTurn = false;
 
     this.startIntroSequence();
   }
@@ -1206,8 +1251,20 @@ export class BattleEngine {
     if (!s.lastBreath.active) s.sans.expression = 'blue_eye';
   }
 
+  private isAdvanceableDialoguePhase(phase: BattleState['phase']): boolean {
+    return (
+      phase === 'intro' ||
+      phase === 'mercy_offer' ||
+      phase === 'frisk_dead' ||
+      phase === 'last_breath_cinematic'
+    );
+  }
+
   private canUseTool(tool: CastTool, staminaCost: number): boolean {
     const s = this.state;
+    if (s.turnTimeLeft <= 0) {
+      return false;
+    }
     if (s.sans.cooldownGlobal > 0 || s.sans.toolCooldowns[tool] > 0) {
       return false;
     }

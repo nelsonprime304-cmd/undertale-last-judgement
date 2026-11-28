@@ -45,6 +45,42 @@ export function createCanonicalFriskInventory(): FriskInventoryItem[] {
 }
 
 /**
+ * Escala el inventario curativo de Frisk según la ronda de Juicio para dar respiro
+ * en los primeros intentos: Ronda 1 = 3 objetos, Rondas 2–3 = 5 objetos, Ronda 4+ = 8 canónicos.
+ */
+export function createInventoryForRound(roundNumber?: number): FriskInventoryItem[] {
+  if (roundNumber === undefined || roundNumber >= 4) {
+    return createCanonicalFriskInventory();
+  }
+
+  const pick = (id: FriskItemId, count: number): FriskInventoryItem => {
+    const tpl = CANONICAL_ITEM_TEMPLATES.find((item) => item.id === id)!;
+    return {
+      id: tpl.id,
+      name: tpl.name,
+      heal: tpl.heal,
+      count,
+      ...(tpl.atkBonus !== undefined ? { atkBonus: tpl.atkBonus } : {}),
+    };
+  };
+
+  if (roundNumber <= 1) {
+    return [
+      pick('face_steak', 1),
+      pick('legendary_hero', 1),
+      pick('snowman_piece', 1),
+    ];
+  }
+
+  // Rondas 2–3: 5 objetos sin Tarta ni Fideos completos todavía
+  return [
+    pick('face_steak', 1),
+    pick('legendary_hero', 2),
+    pick('snowman_piece', 2),
+  ];
+}
+
+/**
  * Planificador táctico del inventario canónico de Frisk.
  * Evita desperdiciar curaciones masivas (Tarta / Fideos) por rasguños menores
  * y evalúa tanto el HP visible como el veneno KARMA (KR) pendiente.
@@ -56,8 +92,8 @@ export class InventoryPlanner {
     this.items = createCanonicalFriskInventory();
   }
 
-  public reset(): void {
-    this.items = createCanonicalFriskInventory();
+  public reset(roundNumber?: number): void {
+    this.items = createInventoryForRound(roundNumber);
   }
 
   public getItems(): FriskInventoryItem[] {

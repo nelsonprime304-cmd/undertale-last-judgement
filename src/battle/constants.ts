@@ -27,11 +27,13 @@ export const MAX_KR = 40;
 
 export const SANS_MAX_STAMINA = 100;
 export const SANS_CANON_DODGES = 24;
-export const SANS_STAMINA_REGEN_PER_TURN = 16;
-export const SANS_BREATH_STAMINA_GAIN = 34;
+export const SANS_STAMINA_REGEN_PER_TURN = 24;
+export const SANS_BREATH_STAMINA_GAIN = 42;
 
-export const TURN_DURATION_DEFAULT = 6.5; // segundos de turno ofensivo de Sans
-export const FRISK_MENU_DURATION = 2.6; // segundos donde Frisk navega su menú (y puedes sabotearlo)
+export const TURN_DURATION_DEFAULT = 8.0; // segundos de turno ofensivo de Sans
+export const FRISK_MENU_DURATION = 2.8; // segundos donde Frisk navega su menú (y puedes sabotearlo)
+export const PRE_SLASH_TELEGRAPH_SEC = 0.65; // aviso previo "¡PREPÁRATE!" antes de que arranque cada tajo
+export const POST_DODGE_BREATHER_SEC = 0.85; // respiro breve tras resolver la esquiva antes del siguiente turno
 
 export const TOOL_COSTS: Record<CastTool, number> = {
   bone_white: 5,

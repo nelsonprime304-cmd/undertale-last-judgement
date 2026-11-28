@@ -17,7 +17,7 @@ import type { MusicMood } from './audio/types';
 import { BattleHudOverlay } from './ui/hudOverlay';
 import { PatternEditorUI } from './ui/editorUI';
 import { SandboxUI } from './ui/sandboxUI';
-import { TouchControlsUI } from './ui/touchControls';
+import { TouchControlsUI, isCompactTouchViewport } from './ui/touchControls';
 import { renderBreachesScreen, renderJournalScreen } from './ui/loreScreens';
 
 function requireEl<T extends HTMLElement>(id: string): T {
@@ -77,6 +77,7 @@ class LastJudgementApp {
   private readonly screenSandbox = requireEl<HTMLElement>('screen-sandbox');
   private readonly screenJournal = requireEl<HTMLElement>('screen-journal');
   private readonly screenBreaches = requireEl<HTMLElement>('screen-breaches');
+  private readonly instinctSheet = requireEl<HTMLElement>('instinct-sheet');
   private readonly pauseModal = requireEl<HTMLElement>('pause-modal');
 
   private readonly titleStatsStrip = requireEl<HTMLElement>('title-stats-strip');
@@ -110,6 +111,8 @@ class LastJudgementApp {
   private pointerDragActive = false;
   private pointerStartX = 0;
   private pointerStartY = 0;
+  private instinctSheetOpen = false;
+  private wasPausedBeforeInstinct = false;
 
   constructor() {
     const ctx = this.battleCanvas.getContext('2d');
@@ -151,9 +154,15 @@ class LastJudgementApp {
     this.touchUI = new TouchControlsUI(this.touchMount, {
       onSoulSlam: (dir) => this.castSoulSlam(dir),
       onDodge: () => this.handleDodgeOrContinue(),
+      onContinue: () => this.handleContinueDialogue(),
       onSabotageMenu: () => this.sabotageMenu(),
       onOfferMercy: () => this.offerMercy(),
+      onTakeBreath: () => this.takeBreath(),
       onCastPattern: () => this.castSelectedPattern(),
+      onSelectPattern: (id) => {
+        this.unlockAudio();
+        this.engine.dispatch({ type: 'select_pattern', patternId: id });
+      },
     });
 
     this.editorUI = new PatternEditorUI(this.screenEditor, {
@@ -207,16 +216,49 @@ class LastJudgementApp {
       this.battleCanvas,
       (clientX, clientY) => this.renderer.screenToLogical(this.battleCanvas, clientX, clientY),
       {
-        onSelectTool: (tool) => this.selectTool(tool),
-        onSoulSlam: (dir) => this.castSoulSlam(dir),
-        onDodge: (dir) => this.handleDodgeOrContinue(dir),
-        onSabotageMenu: () => this.sabotageMenu(),
-        onOfferMercy: () => this.offerMercy(),
-        onTakeBreath: () => this.takeBreath(),
-        onCastSelectedPattern: () => this.castSelectedPattern(),
-        onToggleTheme: () => this.toggleTheme(),
-        onToggleInstinct: () => this.toggleInstinct(),
-        onTogglePause: () => this.togglePause(),
+        onSelectTool: (tool) => {
+          if (this.isBattleInputBlocked()) return;
+          this.selectTool(tool);
+        },
+        onSoulSlam: (dir) => {
+          if (this.isBattleInputBlocked()) return;
+          this.castSoulSlam(dir);
+        },
+        onDodge: (dir) => {
+          if (this.isBattleInputBlocked()) return;
+          this.handleDodgeOrContinue(dir);
+        },
+        onSabotageMenu: () => {
+          if (this.isBattleInputBlocked()) return;
+          this.sabotageMenu();
+        },
+        onOfferMercy: () => {
+          if (this.isBattleInputBlocked()) return;
+          this.offerMercy();
+        },
+        onTakeBreath: () => {
+          if (this.isBattleInputBlocked()) return;
+          this.takeBreath();
+        },
+        onCastSelectedPattern: () => {
+          if (this.isBattleInputBlocked()) return;
+          this.castSelectedPattern();
+        },
+        onToggleTheme: () => {
+          if (this.isBattleInputBlocked()) return;
+          this.toggleTheme();
+        },
+        onToggleInstinct: () => {
+          if (this.loop.isPaused() && !this.instinctSheetOpen) return;
+          this.toggleInstinct();
+        },
+        onTogglePause: () => {
+          if (this.instinctSheetOpen) {
+            this.closeInstinctSheet();
+            return;
+          }
+          this.togglePause();
+        },
         onPointerDown: (x, y, isTouch) => this.handleCanvasPointerDown(x, y, isTouch),
         onPointerMove: (x, y, isTouch) => this.handleCanvasPointerMove(x, y, isTouch),
         onPointerUp: (x, y, isTouch) => this.handleCanvasPointerUp(x, y, isTouch),
@@ -227,6 +269,8 @@ class LastJudgementApp {
 
     this.bindBusEvents();
     this.bindTitleButtons();
+    this.syncTouchModeClass();
+    window.addEventListener('resize', () => this.syncTouchModeClass());
     this.renderTitleStats();
 
     this.loop = new GameLoop(
@@ -244,6 +288,16 @@ class LastJudgementApp {
       },
       { once: true },
     );
+  }
+
+  private isBattleInputBlocked(): boolean {
+    return this.activeScreen !== 'battle' || this.loop.isPaused() || this.instinctSheetOpen;
+  }
+
+  private syncTouchModeClass(): boolean {
+    const touchMode = isCompactTouchViewport(this.saveData.settings.forceTouchHud);
+    document.body.classList.toggle('touch-mode', touchMode);
+    return touchMode;
   }
 
   private unlockAudio(): void {
@@ -314,6 +368,8 @@ class LastJudgementApp {
     this.screenJournal.classList.toggle('hidden', screen !== 'timeline-journal');
     this.screenBreaches.classList.toggle('hidden', screen !== 'multiverse-breaches');
     this.pauseModal.classList.add('hidden');
+    this.closeInstinctSheet(false);
+    this.pointerDragActive = false;
 
     const inBattle = screen === 'battle';
     this.input.setEnabled(inBattle);
@@ -322,7 +378,13 @@ class LastJudgementApp {
     if (screen === 'title') {
       this.renderTitleStats();
     }
+    this.syncTouchModeClass();
     this.syncMusic();
+    try {
+      window.scrollTo(0, 0);
+    } catch {
+      // Entornos sin scroll
+    }
   }
 
   private startBattle(mode: GameMode, sandboxOverride?: SandboxConfig): void {
@@ -393,13 +455,14 @@ class LastJudgementApp {
   // ==================== ACCIONES DE COMBATE ====================
 
   private selectTool(tool: CastTool): void {
+    if (this.isBattleInputBlocked()) return;
     this.unlockAudio();
     this.engine.dispatch({ type: 'select_tool', tool });
     this.audio.playSfx('menu_move', 0.6);
   }
 
   private castSoulSlam(dir: Direction4): void {
-    if (this.activeScreen !== 'battle' || this.loop.isPaused()) return;
+    if (this.isBattleInputBlocked()) return;
     this.unlockAudio();
     const state = this.engine.getState();
     if (state.phase === 'sans_turn') {
@@ -408,7 +471,7 @@ class LastJudgementApp {
   }
 
   private castSelectedPattern(): void {
-    if (this.activeScreen !== 'battle' || this.loop.isPaused()) return;
+    if (this.isBattleInputBlocked()) return;
     this.unlockAudio();
     const state = this.engine.getState();
     const pattern: AttackPattern | undefined = this.engine
@@ -420,28 +483,45 @@ class LastJudgementApp {
   }
 
   private sabotageMenu(): void {
-    if (this.activeScreen !== 'battle' || this.loop.isPaused()) return;
+    if (this.isBattleInputBlocked()) return;
     this.unlockAudio();
     this.engine.dispatch({ type: 'sabotage_menu', fromRight: Math.random() > 0.5 });
   }
 
   private offerMercy(): void {
-    if (this.activeScreen !== 'battle' || this.loop.isPaused()) return;
+    if (this.isBattleInputBlocked()) return;
     this.unlockAudio();
     this.engine.dispatch({ type: 'offer_mercy' });
   }
 
   private takeBreath(): void {
-    if (this.activeScreen !== 'battle' || this.loop.isPaused()) return;
+    if (this.isBattleInputBlocked()) return;
     this.unlockAudio();
     this.engine.dispatch({ type: 'take_breath' });
   }
 
+  private isAdvanceablePhase(phase: BattlePhase): boolean {
+    return (
+      phase === 'intro' ||
+      phase === 'mercy_offer' ||
+      phase === 'frisk_dead' ||
+      phase === 'last_breath_cinematic'
+    );
+  }
+
+  private handleContinueDialogue(): void {
+    if (this.isBattleInputBlocked()) return;
+    this.unlockAudio();
+    if (this.isAdvanceablePhase(this.engine.getState().phase)) {
+      this.engine.dispatch({ type: 'skip_dialogue' });
+    }
+  }
+
   private handleDodgeOrContinue(dir?: 'left' | 'right'): void {
-    if (this.activeScreen !== 'battle' || this.loop.isPaused()) return;
+    if (this.isBattleInputBlocked()) return;
     this.unlockAudio();
     const phase = this.engine.getState().phase;
-    if (phase === 'intro') {
+    if (this.isAdvanceablePhase(phase)) {
       this.engine.dispatch({ type: 'skip_dialogue' });
       return;
     }
@@ -453,11 +533,11 @@ class LastJudgementApp {
   // ==================== INTERACCIÓN PUNTERO / TÁCTIL SOBRE CANVAS ====================
 
   private handleCanvasPointerDown(x: number, y: number, _isTouch: boolean): void {
-    if (this.activeScreen !== 'battle' || this.loop.isPaused()) return;
+    if (this.isBattleInputBlocked()) return;
     this.unlockAudio();
     const state = this.engine.getState();
 
-    if (state.phase === 'intro') {
+    if (this.isAdvanceablePhase(state.phase)) {
       this.engine.dispatch({ type: 'skip_dialogue' });
       return;
     }
@@ -469,8 +549,8 @@ class LastJudgementApp {
     }
 
     if (state.phase === 'frisk_menu') {
-      // Clic en la zona inferior de botones de Frisk lanza sabotaje al menú
-      if (y >= FRISK_MENU_BAR_RECT.y - 24) {
+      // Zona ampliada táctil (mitad inferior del lienzo: y >= 320) para sabotear fácilmente
+      if (y >= Math.min(320, FRISK_MENU_BAR_RECT.y - 24)) {
         this.engine.dispatch({ type: 'sabotage_menu', fromRight: x > 480 });
       }
       return;
@@ -534,7 +614,6 @@ class LastJudgementApp {
 
       if (dragDist >= 18) {
         angle = Math.atan2(dy, dx);
-        // Si el punto inicial está muy adentro de la caja, empujar ligeramente hacia atrás del rayo para sensación épica
         const inside =
           spawnX > box.x + 12 &&
           spawnX < box.x + box.w - 12 &&
@@ -545,7 +624,6 @@ class LastJudgementApp {
           spawnY -= Math.sin(angle) * 78;
         }
       } else {
-        // Clic rápido: colocar Blaster justo fuera del borde más cercano apuntando directo al punto clicado
         const nearest = determineNearestEdge(this.pointerStartX, this.pointerStartY, box);
         const margin = 46;
         if (nearest.edge === 'left') {
@@ -599,7 +677,7 @@ class LastJudgementApp {
     }
   }
 
-  // ==================== AJUSTES Y PAUSA ====================
+  // ==================== AJUSTES, HOJA INSTINTO MÓVIL Y PAUSA ====================
 
   private toggleTheme(): void {
     this.saveData.settings.visualTheme =
@@ -608,8 +686,82 @@ class LastJudgementApp {
   }
 
   private toggleInstinct(): void {
+    if (isCompactTouchViewport(this.saveData.settings.forceTouchHud)) {
+      if (this.instinctSheetOpen) {
+        this.closeInstinctSheet(true);
+      } else {
+        this.openInstinctSheet();
+      }
+      return;
+    }
     this.saveData.settings.showInstinctPanel = !this.saveData.settings.showInstinctPanel;
     this.persistAll();
+  }
+
+  private openInstinctSheet(): void {
+    if (this.activeScreen !== 'battle') return;
+    this.wasPausedBeforeInstinct = this.loop.isPaused();
+    this.loop.setPaused(true);
+    this.instinctSheetOpen = true;
+    const state = this.engine.getState();
+    const r = state.adaptationReport;
+    const adaptsHtml =
+      r.topAdaptations.length > 0
+        ? r.topAdaptations
+            .map(
+              (entry) => `
+          <div class="instinct-adapt-row">
+            <div style="display:flex;justify-content:space-between;">
+              <span>${entry.label}</span>
+              <strong style="color:#ffe24a">${entry.level}%</strong>
+            </div>
+            <div class="instinct-bar-track">
+              <div class="instinct-bar-fill" style="width:${Math.min(100, entry.level)}%"></div>
+            </div>
+          </div>
+        `,
+            )
+            .join('')
+        : '<p style="font-size:12px;color:#9da3b0;margin:0;">* Frisk aún está estudiando tus primeros ataques.</p>';
+
+    this.instinctSheet.innerHTML = `
+      <div class="battle-overlay-card" style="text-align:left;border-color:#28d8ff;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+          <h2 style="margin:0;color:#28d8ff;font-size:18px;">INSTINTO DE SANS</h2>
+          <button id="instinct-close" class="ut-mini-btn" type="button">✕ Cerrar</button>
+        </div>
+        <div class="title-stats-strip" style="margin:0 0 12px 0;">
+          <span>IA Nivel: <strong>${r.aiTier.toFixed(1)}</strong></span>
+          <span>Estado: <strong style="color:#ffe24a">${r.mentalLabel}</strong></span>
+          <span>Resets: <strong>${r.resetsRemembered}</strong></span>
+          <span>Ítems Frisk: <strong>${r.itemsRemaining}</strong></span>
+          <span>Perdón: <strong>${r.trustsMercy ? 'Confía' : 'Desconfía'}</strong></span>
+          <span>Zona caliente: <strong>${r.hottestZoneLabel}</strong></span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+          ${adaptsHtml}
+        </div>
+        <p style="font-size:12px;line-height:1.5;color:#ffe24a;border-left:3px solid #ffe24a;padding-left:10px;margin-bottom:14px;">
+          * ${r.tacticalHint}
+        </p>
+        <button id="instinct-close-bottom" class="ut-btn ut-btn-primary" type="button" style="justify-content:center;">
+          VOLVER AL COMBATE
+        </button>
+      </div>
+    `;
+    this.instinctSheet.classList.remove('hidden');
+    this.instinctSheet.querySelector('#instinct-close')?.addEventListener('click', () => this.closeInstinctSheet(true));
+    this.instinctSheet.querySelector('#instinct-close-bottom')?.addEventListener('click', () => this.closeInstinctSheet(true));
+  }
+
+  private closeInstinctSheet(restorePause = true): void {
+    if (!this.instinctSheetOpen && this.instinctSheet.classList.contains('hidden')) return;
+    this.instinctSheetOpen = false;
+    this.instinctSheet.classList.add('hidden');
+    this.instinctSheet.innerHTML = '';
+    if (restorePause && this.activeScreen === 'battle') {
+      this.loop.setPaused(this.wasPausedBeforeInstinct);
+    }
   }
 
   private toggleCrt(): void {
@@ -636,6 +788,7 @@ class LastJudgementApp {
 
   private togglePause(): void {
     if (this.activeScreen !== 'battle') return;
+    this.closeInstinctSheet(false);
     const nowPaused = !this.loop.isPaused();
     this.loop.setPaused(nowPaused);
     if (nowPaused) {
@@ -648,17 +801,30 @@ class LastJudgementApp {
 
   private renderPauseModal(): void {
     const s = this.saveData.settings;
+    const volPct = Math.round(s.masterVolume * 100);
     this.pauseModal.innerHTML = `
       <div class="battle-overlay-card">
         <h2>PAUSA · CORREDOR LT-000</h2>
         <p>* tómate un segundo, chico. la línea temporal puede esperar un momento.</p>
-        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
           <button id="pause-resume" class="ut-btn ut-btn-primary" type="button"><span class="ut-soul-dot">♥</span>REANUDAR COMBATE</button>
           <button id="pause-restart" class="ut-btn" type="button"><span class="ut-soul-dot">♥</span>REINICIAR RONDA ACTUAL</button>
-          <button id="pause-toggle-touch" class="ut-btn" type="button"><span class="ut-soul-dot">♥</span>HUD TÁCTIL EN PANTALLA: ${s.forceTouchHud ? 'ACTIVADO' : 'AUTO'}</button>
-          <button id="pause-toggle-shake" class="ut-btn" type="button"><span class="ut-soul-dot">♥</span>TEMBLOR DE PANTALLA: ${s.screenShake ? 'SÍ' : 'NO'}</button>
-          <button id="pause-editor" class="ut-btn" type="button"><span class="ut-soul-dot">♥</span>EDITOR DE PATRONES</button>
-          <button id="pause-title" class="ut-btn ut-btn-compact" type="button">VOLVER AL MENÚ PRINCIPAL</button>
+          <div class="ut-panel" style="padding:10px;gap:8px;text-align:left;">
+            <label style="display:flex;justify-content:space-between;font-size:12px;">
+              <span>Volumen General</span>
+              <strong id="pause-vol-label" style="color:#ffe24a">${volPct}%</strong>
+            </label>
+            <input id="pause-vol-slider" class="ut-range" type="range" min="0" max="100" step="1" value="${volPct}" aria-label="Volumen general" />
+          </div>
+          <button id="pause-toggle-theme" class="ut-btn ut-btn-compact" type="button">TEMA VISUAL: ${s.visualTheme === 'corridor-lit' ? 'CORREDOR ILUMINADO' : 'CLÁSICO B&N'}</button>
+          <button id="pause-toggle-crt" class="ut-btn ut-btn-compact" type="button">FILTRO CRT RETRO: ${s.crtEffect ? 'SÍ' : 'NO'}</button>
+          <button id="pause-toggle-touch" class="ut-btn ut-btn-compact" type="button">HUD TÁCTIL: ${s.forceTouchHud ? 'SIEMPRE' : 'AUTO'}</button>
+          <button id="pause-toggle-shake" class="ut-btn ut-btn-compact" type="button">TEMBLOR DE PANTALLA: ${s.screenShake ? 'SÍ' : 'NO'}</button>
+          <div class="title-secondary-row">
+            <button id="pause-sandbox" class="ut-btn ut-btn-compact" type="button">MODO SANDBOX</button>
+            <button id="pause-editor" class="ut-btn ut-btn-compact" type="button">EDITOR PATRONES</button>
+          </div>
+          <button id="pause-title" class="ut-btn ut-btn-compact ut-btn-danger" type="button">VOLVER AL MENÚ PRINCIPAL</button>
         </div>
       </div>
     `;
@@ -671,8 +837,25 @@ class LastJudgementApp {
       this.lastBannerPhase = null;
       this.hideBattleBanner();
     });
+    const volSlider = this.pauseModal.querySelector('#pause-vol-slider') as HTMLInputElement | null;
+    const volLabel = this.pauseModal.querySelector('#pause-vol-label');
+    volSlider?.addEventListener('input', () => {
+      const pct = Number(volSlider.value);
+      if (!Number.isFinite(pct)) return;
+      if (volLabel) volLabel.textContent = `${Math.round(pct)}%`;
+      this.setMasterVolume(pct / 100);
+    });
+    this.pauseModal.querySelector('#pause-toggle-theme')?.addEventListener('click', () => {
+      this.toggleTheme();
+      this.renderPauseModal();
+    });
+    this.pauseModal.querySelector('#pause-toggle-crt')?.addEventListener('click', () => {
+      this.toggleCrt();
+      this.renderPauseModal();
+    });
     this.pauseModal.querySelector('#pause-toggle-touch')?.addEventListener('click', () => {
       this.saveData.settings.forceTouchHud = !this.saveData.settings.forceTouchHud;
+      this.syncTouchModeClass();
       this.persistAll();
       this.renderPauseModal();
     });
@@ -680,6 +863,10 @@ class LastJudgementApp {
       this.saveData.settings.screenShake = !this.saveData.settings.screenShake;
       this.persistAll();
       this.renderPauseModal();
+    });
+    this.pauseModal.querySelector('#pause-sandbox')?.addEventListener('click', () => {
+      this.pauseModal.classList.add('hidden');
+      this.openSandbox('battle');
     });
     this.pauseModal.querySelector('#pause-editor')?.addEventListener('click', () => {
       this.pauseModal.classList.add('hidden');
@@ -704,6 +891,8 @@ class LastJudgementApp {
   private renderFrame(): void {
     if (this.activeScreen !== 'battle') return;
     const state = this.engine.getState();
+    const touchMode = this.syncTouchModeClass();
+    const patterns = this.engine.getPatternLibrary().listAll();
 
     // Respetar preferencia de screen shake
     const savedShake = state.shakeIntensity;
@@ -714,7 +903,7 @@ class LastJudgementApp {
     this.renderer.render(this.battleCtx, state, {
       theme: this.saveData.settings.visualTheme,
       crtEffect: this.saveData.settings.crtEffect,
-      showInstinctPanel: this.saveData.settings.showInstinctPanel,
+      showInstinctPanel: !touchMode && this.saveData.settings.showInstinctPanel,
       showGridGuides: state.aimPreview.active,
       timeSec: this.elapsedRenderSec,
       width: this.battleCanvas.width,
@@ -726,10 +915,11 @@ class LastJudgementApp {
     this.hud.update(
       state,
       this.saveData.settings,
-      this.engine.getPatternLibrary().listAll(),
+      patterns,
       this.audio.isMuted(),
+      touchMode,
     );
-    this.touchUI.update(state, this.saveData.settings.forceTouchHud);
+    this.touchUI.update(state, this.saveData.settings.forceTouchHud, patterns);
   }
 
   private syncMusic(): void {

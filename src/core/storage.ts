@@ -23,11 +23,26 @@ export const DEFAULT_SANDBOX_CONFIG: SandboxConfig = {
   allowMercyTrap: true,
   boxWidth: 340,
   boxHeight: 176,
-  turnDurationSec: 6.5,
+  turnDurationSec: 8.0,
   friskSpeedMultiplier: 1.0,
 };
 
+function isTouchOrCompactViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const hasTouch =
+      'ontouchstart' in window ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    const narrow = window.innerWidth > 0 && window.innerWidth <= 820;
+    return coarse || hasTouch || narrow;
+  } catch {
+    return false;
+  }
+}
+
 export function createDefaultSaveData(): TimelineSaveData {
+  const defaultInstinct = !isTouchOrCompactViewport();
   return {
     version: 1,
     metrics: {
@@ -44,7 +59,10 @@ export function createDefaultSaveData(): TimelineSaveData {
       breach01Unlocked: false,
       loreEntriesUnlocked: ['lt000-corridor'],
     },
-    settings: { ...DEFAULT_SETTINGS },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      showInstinctPanel: defaultInstinct,
+    },
     aiMemoryJson: null,
     customPatternsJson: null,
   };
@@ -80,7 +98,7 @@ export function loadTimelineSave(): TimelineSaveData {
           : fallback.metrics.loreEntriesUnlocked,
       },
       settings: {
-        ...DEFAULT_SETTINGS,
+        ...fallback.settings,
         ...(parsed.settings ?? {}),
       },
       aiMemoryJson: typeof parsed.aiMemoryJson === 'string' ? parsed.aiMemoryJson : null,

@@ -189,8 +189,15 @@ export class BattleRenderer implements BattleRendererAPI {
     // CAPA 6: Barra de Defensa Híbrida sobre la caja durante frisk_attack
     if (state.phase === 'frisk_attack' && state.defense.active) {
       this.renderDefenseBar(ctx, state, theme, timeSec);
+      if (
+        state.defense.dodgeFeedbackTimer > 0 &&
+        state.defense.dodgeFeedback &&
+        (state.defense.telegraphTimer ?? 0) <= 0
+      ) {
+        this.renderDefenseFeedbackBanner(ctx, state, theme, true);
+      }
     } else if (state.defense.dodgeFeedbackTimer > 0 && state.defense.dodgeFeedback) {
-      this.renderDefenseFeedbackBanner(ctx, state, theme);
+      this.renderDefenseFeedbackBanner(ctx, state, theme, false);
     }
 
     // CAPA 7: Barra de Estado de Frisk (HP + KR) y barra de tiempo del turno de Sans
@@ -949,20 +956,31 @@ export class BattleRenderer implements BattleRendererAPI {
     const slash = defense.slash;
     if (!slash) return;
 
-    const barW = Math.max(328, Math.min(440, box.w + 24));
-    const barH = 34;
+    const barW = Math.max(332, Math.min(444, box.w + 26));
+    const barH = 42;
     const barX = Math.round(box.x + box.w / 2 - barW / 2);
-    const barY = Math.round(box.y - barH - 12);
+    const barY = Math.round(box.y - barH - 10);
+    const telegraphLeft = defense.telegraphTimer ?? 0;
 
     ctx.save();
 
-    // Avisos dinámicos "¡FINTA!" o "¡DOBLE TAJO!" sobre la barra
-    const alertY = barY - 12;
-    ctx.font = `bold 12px ${FONT_STACK}`;
+    // Avisos dinámicos centrados limpiamente por encima de la barra (sin solapar el prompt)
+    const alertY = barY - 14;
+    ctx.font = `bold 13px ${FONT_STACK}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    if (slash.isFeint || defense.feintPaused) {
+    if (telegraphLeft > 0) {
+      const blink = Math.floor(timeSec * 14) % 2 === 0;
+      ctx.fillStyle = blink ? '#ffe24a' : '#ff9422';
+      const teleText =
+        slash.totalSlashes > 1
+          ? `¡PREPÁRATE! DOBLE TAJO (${slash.index + 1}/${Math.max(2, slash.totalSlashes)})`
+          : slash.isFeint
+            ? '¡PREPÁRATE! POSIBLE AMAGUE...'
+            : '¡PREPÁRATE! FRISK VA A CORTAR...';
+      ctx.fillText(teleText, barX + barW / 2, alertY);
+    } else if (slash.isFeint || defense.feintPaused) {
       const blink = Math.floor(timeSec * 18) % 2 === 0;
       ctx.fillStyle = blink ? '#ffdf3b' : '#ff46e5';
       ctx.fillText('¡FINTA! ESPERA EL CORTE REAL...', barX + barW / 2, alertY);
@@ -982,7 +1000,7 @@ export class BattleRenderer implements BattleRendererAPI {
     // Marco oscuro estilo retícula de ataque de Undertale
     ctx.fillStyle = '#06050b';
     ctx.fillRect(barX, barY, barW, barH);
-    ctx.strokeStyle = '#ffffff';
+    ctx.strokeStyle = telegraphLeft > 0 ? '#ffe24a' : '#ffffff';
     ctx.lineWidth = 2.5;
     ctx.strokeRect(barX, barY, barW, barH);
 
@@ -1010,43 +1028,62 @@ export class BattleRenderer implements BattleRendererAPI {
     // Zona dorada (PERFECTO)
     const perfX = innerX + Math.round(slash.perfectStart * innerW);
     const perfW = Math.max(6, Math.round((slash.perfectEnd - slash.perfectStart) * innerW));
-    ctx.fillStyle = 'rgba(255, 223, 59, 0.65)';
+    ctx.fillStyle = 'rgba(255, 223, 59, 0.68)';
     ctx.fillRect(perfX, innerY, perfW, innerH);
     ctx.strokeStyle = ext.perfectDodgeGold;
     ctx.lineWidth = 2;
     ctx.strokeRect(perfX + 0.5, innerY + 0.5, perfW - 1, innerH - 1);
 
-    // Etiquetas discretas ESQUIVA / PERFECTO
-    ctx.font = `bold 8px ${FONT_STACK}`;
+    // Etiqueta PERFECTO centrada
+    ctx.font = `bold 9px ${FONT_STACK}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#09090d';
-    if (perfW >= 32) {
+    if (perfW >= 30) {
       ctx.fillText('PERF', perfX + perfW / 2, barY + barH / 2);
     }
 
-    // Cursor deslizante
-    const cursorX = Math.round(innerX + clamp(slash.progress, 0, 1) * innerW);
-    const cursorFlash = Math.floor(timeSec * 24) % 2 === 0;
-    // Estela del cursor
-    ctx.fillStyle = defense.feintPaused
-      ? 'rgba(255, 70, 229, 0.4)'
-      : 'rgba(255, 255, 255, 0.25)';
-    ctx.fillRect(cursorX - 10, innerY, 10, innerH);
+    if (telegraphLeft > 0) {
+      // Barra de cuenta regresiva durante "¡PREPÁRATE!" antes de soltar el cursor
+      const maxTele = slash.index >= 1 ? 0.28 : 0.65;
+      const ratio = clamp(1 - telegraphLeft / maxTele, 0, 1);
+      ctx.fillStyle = 'rgba(255, 226, 74, 0.22)';
+      ctx.fillRect(innerX, innerY, Math.round(innerW * ratio), innerH);
+      const pillW = 136;
+      const pillH = 22;
+      ctx.fillStyle = 'rgba(6, 5, 11, 0.9)';
+      ctx.fillRect(Math.round(barX + barW / 2 - pillW / 2), Math.round(barY + barH / 2 - pillH / 2), pillW, pillH);
+      ctx.font = `bold 13px ${FONT_STACK}`;
+      ctx.fillStyle = '#ffe24a';
+      ctx.fillText('¡PREPÁRATE!', barX + barW / 2, barY + barH / 2);
+    } else {
+      // Cursor deslizante
+      const cursorX = Math.round(innerX + clamp(slash.progress, 0, 1) * innerW);
+      const cursorFlash = Math.floor(timeSec * 24) % 2 === 0;
+      // Estela del cursor
+      ctx.fillStyle = defense.feintPaused
+        ? 'rgba(255, 70, 229, 0.4)'
+        : 'rgba(255, 255, 255, 0.25)';
+      ctx.fillRect(cursorX - 10, innerY, 10, innerH);
 
-    // Barra blanca nítida del cursor
-    ctx.fillStyle = cursorFlash ? '#ffffff' : '#28d8ff';
-    ctx.fillRect(cursorX - 3, barY - 3, 6, barH + 6);
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(cursorX - 3, barY - 3, 6, barH + 6);
+      // Barra blanca nítida del cursor
+      ctx.fillStyle = cursorFlash ? '#ffffff' : '#28d8ff';
+      ctx.fillRect(cursorX - 3, barY - 3, 6, barH + 6);
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cursorX - 3, barY - 3, 6, barH + 6);
+    }
 
-    // Prompt compacto [ESPACIO / TOCA] a la derecha
-    ctx.font = `bold 9px ${FONT_STACK}`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'bottom';
+    // Prompt limpio debajo de la barra (dentro de la caja despejada) sin colisionar con el título
+    ctx.font = `bold 10px ${FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.fillText('[ESPACIO / TOCA]', barX + barW, barY - 3);
+    ctx.fillText(
+      telegraphLeft > 0 ? 'ESPERA LA ZONA VERDE / DORADA' : '[ESPACIO / TOCA PARA ESQUIVAR]',
+      box.x + box.w / 2,
+      box.y + 10,
+    );
 
     ctx.restore();
   }
@@ -1055,19 +1092,21 @@ export class BattleRenderer implements BattleRendererAPI {
     ctx: CanvasRenderingContext2D,
     state: BattleState,
     theme: VisualTheme,
+    insideBox = false,
   ): void {
     const ext = getExtendedColors(theme);
     const text = state.defense.dodgeFeedback;
-    const isPerfect = text.toUpperCase().includes('PERFECT');
-    const isHit = text.toUpperCase().includes('GOLPE') || text.toUpperCase().includes('DAÑO');
-    const color = isHit ? '#ff3044' : isPerfect ? ext.perfectDodgeGold : ext.goodDodgeGreen;
+    const upper = text.toUpperCase();
+    const isNegative = /IMPACTO|PRONTO|FINTA|GOLPE|DAÑO|FALLASTE/.test(upper);
+    const isPerfect = upper.includes('PERFECT');
+    const color = isNegative ? '#ff384c' : isPerfect ? ext.perfectDodgeGold : ext.goodDodgeGreen;
 
     ctx.save();
     ctx.font = `bold 15px ${FONT_STACK}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const x = state.box.x + state.box.w / 2;
-    const y = state.box.y - 24;
+    const y = insideBox ? state.box.y + state.box.h * 0.52 : state.box.y - 24;
     ctx.fillStyle = '#000000';
     ctx.fillText(text, x + 2, y + 2);
     ctx.fillStyle = color;
@@ -1292,8 +1331,8 @@ export class BattleRenderer implements BattleRendererAPI {
       ctx.clip();
 
       for (const mb of state.menuBones) {
-        const bx = r.x + mb.x * r.w - mb.width / 2;
-        const bw = Math.max(12, mb.width);
+        const bw = Math.max(14, mb.width * r.w);
+        const bx = r.x + mb.x * r.w - bw / 2;
         const bh = r.h + 6;
         drawPixelBone(ctx, bx, r.y - 3, bw, bh, 'white', theme, 1);
       }

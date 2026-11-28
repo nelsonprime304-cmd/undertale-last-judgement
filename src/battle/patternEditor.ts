@@ -174,8 +174,40 @@ export function executePatternEvent(
       const edge: Direction4 = event.edge ?? 'right';
       const count = clamp(event.count ?? 4, 1, 14);
       const speed = clamp(event.speed ?? 215, 75, 420);
-      const gapRatio = clamp(event.gapRatio ?? 0.44, 0.24, 0.72);
-      spawnBoneWave(state, color, edge, count, speed, gapRatio, patternId);
+      const hasCustomAnchor =
+        event.gapRatio === undefined &&
+        (event.normX !== undefined || event.normY !== undefined || event.lengthRatio !== undefined);
+
+      if (hasCustomAnchor) {
+        const box = state.box;
+        const lenRatio = clamp(event.lengthRatio ?? 0.45, 0.14, 0.94);
+        const spacing = clamp(speed * 0.18, 26, 56);
+        let normPos = 0.5;
+        if (edge === 'left' || edge === 'right') {
+          const boneH = Math.max(22, box.h * lenRatio);
+          const anchorY = clamp(event.normY ?? 0.75, 0, 1);
+          const top = clamp(anchorY * box.h - boneH * 0.5, 0, Math.max(0, box.h - boneH));
+          normPos = box.h > boneH ? top / (box.h - boneH) : 0.5;
+        } else {
+          const boneW = Math.max(26, box.w * lenRatio);
+          const anchorX = clamp(event.normX ?? 0.5, 0, 1);
+          const left = clamp(anchorX * box.w - boneW * 0.5, 0, Math.max(0, box.w - boneW));
+          normPos = box.w > boneW ? left / (box.w - boneW) : 0.5;
+        }
+        for (let i = 0; i < count; i++) {
+          const b = spawnBone(state, color, edge, normPos, lenRatio, speed, patternId);
+          const step = i * spacing;
+          if (edge === 'left') b.x -= step;
+          else if (edge === 'right') b.x += step;
+          else if (edge === 'up') b.y -= step;
+          else b.y += step;
+          b.life += step / speed;
+          b.maxLife = b.life;
+        }
+      } else {
+        const gapRatio = clamp(event.gapRatio ?? 0.44, 0.16, 0.72);
+        spawnBoneWave(state, color, edge, count, speed, gapRatio, patternId);
+      }
       bus.emit('sfx', { id: 'bone_throw', intensity: 0.9 });
       break;
     }
@@ -184,10 +216,41 @@ export function executePatternEvent(
       const color: BoneColor = event.boneColor ?? 'white';
       const edge: Direction4 = event.edge ?? 'down';
       const lenRatio = clamp(event.lengthRatio ?? 0.36, 0.16, 0.85);
-      if (event.speed && event.speed > 0) {
-        // Muro móvil compacto que barre la caja
+      if (event.gapRatio !== undefined && event.speed && event.speed > 0) {
+        // Muro móvil con hueco posicionable (coincide 1:1 con la vista previa del Editor)
         const spd = clamp(event.speed, 90, 420);
-        const normPos = event.normY ?? (edge === 'left' || edge === 'right' ? 1.0 : 0.5);
+        const gap = clamp(event.gapRatio, 0.16, 0.72);
+        const isHoriz = edge === 'left' || edge === 'right';
+        const gapCenter = clamp(isHoriz ? (event.normY ?? 0.5) : (event.normX ?? 0.5), 0.16, 0.84);
+        const firstLen = Math.max(0, gapCenter - gap * 0.5);
+        const secondLen = Math.max(0, 1 - (gapCenter + gap * 0.5));
+        if (firstLen > 0.06) {
+          const bTop = spawnBone(state, color, edge, 0, clamp(firstLen, 0.14, 0.88), spd, patternId);
+          if (isHoriz) {
+            bTop.h = Math.max(12, state.box.h * firstLen);
+            bTop.y = state.box.y;
+          } else {
+            bTop.w = Math.max(12, state.box.w * firstLen);
+            bTop.x = state.box.x;
+          }
+        }
+        if (secondLen > 0.06) {
+          const bBot = spawnBone(state, color, edge, 1, clamp(secondLen, 0.14, 0.88), spd, patternId);
+          if (isHoriz) {
+            bBot.h = Math.max(12, state.box.h * secondLen);
+            bBot.y = state.box.y + state.box.h - bBot.h;
+          } else {
+            bBot.w = Math.max(12, state.box.w * secondLen);
+            bBot.x = state.box.x + state.box.w - bBot.w;
+          }
+        }
+      } else if (event.speed && event.speed > 0) {
+        // Muro móvil compacto que barre la caja (presets canónicos)
+        const spd = clamp(event.speed, 90, 420);
+        const normPos =
+          edge === 'left' || edge === 'right'
+            ? (event.normY ?? 1.0)
+            : (event.normX ?? 0.5);
         for (let i = 0; i < 3; i++) {
           const b = spawnBone(state, color, edge, normPos, lenRatio, spd, patternId);
           const step = i * 24;
@@ -282,7 +345,7 @@ export class PatternLibrary {
         lengthRatio: ev.lengthRatio !== undefined ? clamp(ev.lengthRatio, 0.15, 0.85) : undefined,
         speed: ev.speed !== undefined ? clamp(ev.speed, 75, 420) : undefined,
         count: ev.count !== undefined ? Math.round(clamp(ev.count, 1, 14)) : undefined,
-        gapRatio: ev.gapRatio !== undefined ? clamp(ev.gapRatio, 0.24, 0.72) : undefined,
+        gapRatio: ev.gapRatio !== undefined ? clamp(ev.gapRatio, 0.16, 0.72) : undefined,
         boxWidth: ev.boxWidth !== undefined ? Math.round(clamp(ev.boxWidth, 160, 520)) : undefined,
         boxHeight: ev.boxHeight !== undefined ? Math.round(clamp(ev.boxHeight, 120, 250)) : undefined,
       }))

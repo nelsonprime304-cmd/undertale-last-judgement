@@ -157,6 +157,10 @@ export interface DefenseState {
   dodgeFeedback: string;
   dodgeFeedbackTimer: number;
   lastDodgeDir: -1 | 0 | 1;
+  telegraphTimer?: number;
+  earlyStumbleLockout?: number;
+  breatherTimer?: number;
+  slowNextSlash?: boolean;
 }
 
 export interface LastBreathState {

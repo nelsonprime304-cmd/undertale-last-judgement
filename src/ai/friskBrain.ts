@@ -189,7 +189,14 @@ export class FriskBrain {
   private prevMoveY = 0;
   private wobbleClock = 0;
   private noveltyTimer = 0;
+  private decisionTimer = 0;
+  private cachedMoveX = 0;
+  private cachedMoveY = 0;
+  private cachedWantJump = false;
+  private cachedStopForBlue = false;
+  private cachedKeepMovingForOrange = false;
   private blueMistakeByBoneId = new Map<number, boolean>();
+  private orangeMistakeByBoneId = new Map<number, boolean>();
 
   constructor(initialAiLevel = 0, snapshotJson: string | null = null) {
     this.baseAiLevel = clamp(initialAiLevel, 0, 10);
@@ -204,15 +211,22 @@ export class FriskBrain {
     }
   }
 
-  public resetForNewAttempt(keepMemory = true): void {
-    this.inventory.reset();
+  public resetForNewAttempt(keepMemory = true, roundNumber?: number): void {
+    this.inventory.reset(roundNumber);
     this.recentFamilies = [];
     this.recentPatternIds = [];
     this.prevMoveX = 0;
     this.prevMoveY = 0;
     this.wobbleClock = 0;
     this.noveltyTimer = 0;
+    this.decisionTimer = 0;
+    this.cachedMoveX = 0;
+    this.cachedMoveY = 0;
+    this.cachedWantJump = false;
+    this.cachedStopForBlue = false;
+    this.cachedKeepMovingForOrange = false;
     this.blueMistakeByBoneId.clear();
+    this.orangeMistakeByBoneId.clear();
 
     if (!keepMemory) {
       this.spatial.reset();
@@ -323,19 +337,40 @@ export class FriskBrain {
     };
   }
 
+  private deterministicUnitHash(seed: number): number {
+    const mixed = Math.imul((seed ^ 0x9e3779b9) + this.totalTurnsObserved * 31 + this.mental.resetsRemembered * 17, 2654435761) >>> 0;
+    return mixed / 4294967296;
+  }
+
   private shouldMakeBlueBoneMistake(boneId: number, aiTier: number, blueAdapt: number): boolean {
-    if (aiTier >= 1.8 || blueAdapt >= 24) {
+    if (aiTier >= 2.0 || blueAdapt >= 25) {
       return false;
     }
     const existing = this.blueMistakeByBoneId.get(boneId);
     if (existing !== undefined) {
       return existing;
     }
-    const tierFactor = clamp01((1.8 - aiTier) / 1.8);
-    const adaptFactor = clamp01((24 - blueAdapt) / 24);
-    const mistakeChance = tierFactor * adaptFactor * 0.26;
-    const willMistake = Math.random() < mistakeChance;
+    const tierFactor = clamp01((2.0 - aiTier) / 2.0);
+    const adaptFactor = clamp01((25 - blueAdapt) / 25);
+    const mistakeChance = tierFactor * adaptFactor * 0.36;
+    const willMistake = this.deterministicUnitHash(boneId * 13 + 5) < mistakeChance;
     this.blueMistakeByBoneId.set(boneId, willMistake);
+    return willMistake;
+  }
+
+  private shouldMakeOrangeBoneMistake(boneId: number, aiTier: number, orangeAdapt: number): boolean {
+    if (aiTier >= 2.0 || orangeAdapt >= 25) {
+      return false;
+    }
+    const existing = this.orangeMistakeByBoneId.get(boneId);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const tierFactor = clamp01((2.0 - aiTier) / 2.0);
+    const adaptFactor = clamp01((25 - orangeAdapt) / 25);
+    const mistakeChance = tierFactor * adaptFactor * 0.36;
+    const willMistake = this.deterministicUnitHash(boneId * 29 + 11) < mistakeChance;
+    this.orangeMistakeByBoneId.set(boneId, willMistake);
     return willMistake;
   }
 
@@ -355,7 +390,7 @@ export class FriskBrain {
     let hazard = 0;
 
     // 1. Huesos (blancos, azules y naranjas)
-    const whiteMargin = 20 + skillNorm * 16;
+    const whiteMargin = 10 + skillNorm * 22;
     const timeWeight = 1 / (1 + t * 2.6);
 
     for (const bone of bones) {
@@ -405,8 +440,8 @@ export class FriskBrain {
       }
     }
 
-    // 2. Gaster Blasters: evasión perpendicular antes y durante el disparo
-    const blasterAwarenessWindow = 0.24 + skillNorm * 0.56;
+    // 2. Gaster Blasters: ventana de anticipación reducida en rondas iniciales, crece con la adaptación
+    const blasterAwarenessWindow = 0.08 + skillNorm * 0.42;
     for (const blaster of blasters) {
       const { along, absPerp } = projectPointOnBlaster(px, py, blaster);
       if (along < -22 || along > blaster.beamLength + 24) {
@@ -428,7 +463,7 @@ export class FriskBrain {
         const timeToFire = Math.max(0, blaster.chargeTime - blaster.elapsed);
         if (timeToFire <= blasterAwarenessWindow + t) {
           const urgency = clamp01(
-            1 - Math.max(0, timeToFire - t) / Math.max(0.14, blasterAwarenessWindow)
+            1 - Math.max(0, timeToFire - t) / Math.max(0.1, blasterAwarenessWindow)
           );
           const safeHalf = halfWidth + 7;
           if (absPerp < safeHalf) {
@@ -491,7 +526,8 @@ export class FriskBrain {
     state: BattleState,
     lookaheadSec: number,
     aiTier: number,
-    blueAdapt: number
+    blueAdapt: number,
+    orangeAdapt: number
   ): {
     wantsStopForBlue: boolean;
     mustMoveForOrange: boolean;
@@ -525,14 +561,18 @@ export class FriskBrain {
         }
       } else if (bone.color === 'orange') {
         const samples = [0, orangeWindow * 0.5, orangeWindow];
+        let touches = false;
         for (const t of samples) {
           const proj = projectBoneRect(bone, t);
           if (!proj.active) continue;
           const dist = pointToRectDistance(soul.x, soul.y, proj.x, proj.y, bone.w, bone.h) - r;
           if (dist <= 7) {
-            orangeThreat = true;
+            touches = true;
             break;
           }
+        }
+        if (touches && !this.shouldMakeOrangeBoneMistake(bone.id, aiTier, orangeAdapt)) {
+          orangeThreat = true;
         }
       }
     }
@@ -581,7 +621,9 @@ export class FriskBrain {
     lookaheadSec: number,
     soulSpeed: number,
     skillNorm: number,
+    aiTier: number,
     blueAdapt: number,
+    blasterAdapt: number,
     noiseLevel: number,
     mustMoveForOrange: boolean
   ): { moveX: number; moveY: number; bestScore: number } {
@@ -594,25 +636,30 @@ export class FriskBrain {
 
     const candidates: Array<{ dx: number; dy: number }> = [{ dx: 0, dy: 0 }];
 
-    // 16 direcciones unitarias para evasión fluida en 360°
-    for (let i = 0; i < 16; i += 1) {
-      const angle = (i * Math.PI * 2) / 16;
+    // En IA temprana Frisk evalúa menos ángulos (8 vs 16+8), dejando aberturas humanas reales
+    const dirCount = skillNorm < 0.25 ? 8 : 16;
+    for (let i = 0; i < dirCount; i += 1) {
+      const angle = (i * Math.PI * 2) / dirCount;
       candidates.push({ dx: Math.cos(angle), dy: Math.sin(angle) });
     }
 
-    // 8 direcciones a velocidad media para micro-ajustes entre huecos estrechos
-    for (let i = 0; i < 8; i += 1) {
-      const angle = (i * Math.PI * 2) / 8;
-      candidates.push({ dx: Math.cos(angle) * 0.55, dy: Math.sin(angle) * 0.55 });
+    if (skillNorm >= 0.25) {
+      // 8 direcciones a velocidad media para micro-ajustes entre huecos estrechos
+      for (let i = 0; i < 8; i += 1) {
+        const angle = (i * Math.PI * 2) / 8;
+        candidates.push({ dx: Math.cos(angle) * 0.55, dy: Math.sin(angle) * 0.55 });
+      }
     }
 
-    // Vectores estrictamente perpendiculares a cada Gaster Blaster cargando o disparando
-    for (const blaster of blasters) {
-      if (blaster.state === 'fading') continue;
-      const px = -Math.sin(blaster.angle);
-      const py = Math.cos(blaster.angle);
-      candidates.push({ dx: px, dy: py });
-      candidates.push({ dx: -px, dy: -py });
+    // Vectores estrictamente perpendiculares a Blasters solo cuando Frisk ya ha aprendido a leerlos
+    if (aiTier >= 2.5 || blasterAdapt >= 35) {
+      for (const blaster of blasters) {
+        if (blaster.state === 'fading') continue;
+        const px = -Math.sin(blaster.angle);
+        const py = Math.cos(blaster.angle);
+        candidates.push({ dx: px, dy: py });
+        candidates.push({ dx: -px, dy: -py });
+      }
     }
 
     const tSamples = [
@@ -678,7 +725,7 @@ export class FriskBrain {
       // Ruido humano suave y continuo (se reduce casi a 0 al adaptarse o ante spam)
       if (noiseLevel > 0.02 && !mustMoveForOrange) {
         const wave = Math.sin(this.wobbleClock * 2.7 + idx * 1.17);
-        score += wave * noiseLevel * 38;
+        score += wave * noiseLevel * 48;
       }
 
       if (score < bestScore) {
@@ -822,7 +869,7 @@ export class FriskBrain {
         score += latCenterOffset * 14;
 
         if (noiseLevel > 0.02 && !urgentSlamJump && !mustMoveForOrange) {
-          score += Math.sin(this.wobbleClock * 2.4 + li * 1.3 + (wantJump ? 0.9 : 0)) * noiseLevel * 32;
+          score += Math.sin(this.wobbleClock * 2.4 + li * 1.3 + (wantJump ? 0.9 : 0)) * noiseLevel * 38;
         }
 
         if (score < bestScore) {
@@ -854,19 +901,21 @@ export class FriskBrain {
     }
 
     const aiTier = this.computeAiTier();
-    const { skillNorm, maxSpam, blueAdapt } = this.computeActiveThreatSkill(state, aiTier);
+    const { skillNorm, maxSpam, blueAdapt, orangeAdapt } = this.computeActiveThreatSkill(state, aiTier);
 
-    // Anticipación temporal: 0.14s en ronda 1 hasta 0.48s en rondas altas / alta adaptación
-    const lookaheadSec = 0.14 + skillNorm * 0.34;
+    // Anticipación temporal: 0.10s en ronda 1 hasta 0.48s en rondas altas / alta adaptación
+    const lookaheadSec = 0.1 + skillNorm * 0.38;
 
     // Ruido humano que desaparece al adaptarse o cuando el jugador spamea la misma familia
-    const noiseLevel = Math.max(0.01, (1 - skillNorm) * 0.34 * (1 - maxSpam * 0.88));
+    const noiseLevel = Math.max(0.01, (1 - skillNorm) * 0.42 * (1 - maxSpam * 0.88));
 
     const speedMult =
       state.sandbox && Number.isFinite(state.sandbox.friskSpeedMultiplier) && state.sandbox.friskSpeedMultiplier > 0
         ? state.sandbox.friskSpeedMultiplier
         : 1;
-    const soulSpeed = SOUL_BASE_SPEED * speedMult;
+    // Escala de velocidad humana: 0.76× en IA 0 hasta 1.04× en IA máxima
+    const aiSpeedScale = clamp(0.76 + skillNorm * 0.28, 0.76, 1.04);
+    const soulSpeed = SOUL_BASE_SPEED * speedMult * aiSpeedScale;
 
     // Medir peligro inmediato en la posición actual para telemetría / pose
     const currentHazard = this.evaluateHazardAtPoint(
@@ -882,17 +931,38 @@ export class FriskBrain {
     );
     const dangerLevel = clamp01(1 - Math.exp(-Math.max(0, currentHazard - 18) / 420));
 
+    // Cadencia de reacción humana: ~0.145s en IA 0 hasta 0.016s (frame a frame) en IA máxima
+    const decisionInterval = clamp(0.145 - skillNorm * 0.129, 0.016, 0.145);
+    this.decisionTimer -= safeDt;
+    if (this.decisionTimer > 0) {
+      return {
+        moveX: this.cachedMoveX,
+        moveY: this.cachedMoveY,
+        wantJump: this.cachedWantJump,
+        stopForBlue: this.cachedStopForBlue,
+        keepMovingForOrange: this.cachedKeepMovingForOrange,
+        dangerLevel,
+      };
+    }
+    this.decisionTimer = decisionInterval;
+
     // Reglas de color: Hueso Azul y Hueso Naranja
     const { wantsStopForBlue, mustMoveForOrange } = this.detectColorBoneConstraints(
       state,
       lookaheadSec,
       aiTier,
-      blueAdapt
+      blueAdapt,
+      orangeAdapt
     );
 
     if (wantsStopForBlue && !this.isStationaryLethalNow(state)) {
       this.prevMoveX = 0;
       this.prevMoveY = 0;
+      this.cachedMoveX = 0;
+      this.cachedMoveY = 0;
+      this.cachedWantJump = false;
+      this.cachedStopForBlue = true;
+      this.cachedKeepMovingForOrange = false;
       return {
         moveX: 0,
         moveY: 0,
@@ -906,6 +976,10 @@ export class FriskBrain {
     let rawMoveX = 0;
     let rawMoveY = 0;
     let wantJump = false;
+    const blasterAdapt = Math.max(
+      this.familyScores.blaster_cardinal.level,
+      this.familyScores.blaster_diagonal.level
+    );
 
     if (state.soul.mode === 'blue') {
       const blueRes = this.computeBlueModeSteering(
@@ -926,7 +1000,9 @@ export class FriskBrain {
         lookaheadSec,
         soulSpeed,
         skillNorm,
+        aiTier,
         blueAdapt,
+        blasterAdapt,
         noiseLevel,
         mustMoveForOrange
       );
@@ -949,18 +1025,24 @@ export class FriskBrain {
       moveY = this.prevMoveY + (rawMoveY - this.prevMoveY) * smooth;
     }
 
-    // Normalizar si la magnitud excede 1
+    // Normalizar si la magnitud excede 1 y aplicar escala de velocidad por nivel de IA
     const mag = Math.hypot(moveX, moveY);
     if (mag > 1) {
       moveX /= mag;
       moveY /= mag;
     }
 
-    moveX = clamp(moveX, -1, 1);
-    moveY = clamp(moveY, -1, 1);
+    const speedOutScale = Math.min(1, aiSpeedScale);
+    moveX = clamp(moveX * speedOutScale, -1, 1);
+    moveY = clamp(moveY * speedOutScale, -1, 1);
 
     this.prevMoveX = moveX;
     this.prevMoveY = moveY;
+    this.cachedMoveX = moveX;
+    this.cachedMoveY = moveY;
+    this.cachedWantJump = wantJump;
+    this.cachedStopForBlue = false;
+    this.cachedKeepMovingForOrange = mustMoveForOrange;
 
     return {
       moveX,
@@ -1150,9 +1232,12 @@ export class FriskBrain {
       }
     }
 
-    // Limpiar caché de errores en huesos azules de turnos pasados
+    // Limpiar caché de errores en huesos azules/naranjas de turnos pasados
     if (this.blueMistakeByBoneId.size > 64) {
       this.blueMistakeByBoneId.clear();
+    }
+    if (this.orangeMistakeByBoneId.size > 64) {
+      this.orangeMistakeByBoneId.clear();
     }
   }
 

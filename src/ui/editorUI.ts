@@ -194,6 +194,7 @@ export class PatternEditorUI {
   private readonly boxHValueEl: HTMLSpanElement;
 
   private readonly playPreviewBtn: HTMLButtonElement;
+  private readonly deleteEventBtn: HTMLButtonElement;
   private readonly timelineTrackEl: HTMLDivElement;
   private readonly timelinePlayheadEl: HTMLDivElement;
   private readonly scrubSlider: HTMLInputElement;
@@ -383,12 +384,8 @@ export class PatternEditorUI {
 
     metaRow.append(nameField, descField, durField, costField);
 
-    // Zona central: Lienzo interactivo 340×176 + Controles del evento
-    const stageRow = el('div', '');
-    stageRow.style.display = 'grid';
-    stageRow.style.gridTemplateColumns = 'minmax(260px, 1.35fr) minmax(210px, 1fr)';
-    stageRow.style.gap = '12px';
-    stageRow.style.alignItems = 'start';
+    // Zona central: Lienzo interactivo 340×176 + Controles del evento (1 columna en <=820px)
+    const stageRow = el('div', 'editor-stage-grid');
 
     const canvasCol = el('div', '');
     canvasCol.style.display = 'flex';
@@ -552,6 +549,16 @@ export class PatternEditorUI {
     this.scrubReadoutEl.style.fontSize = '12px';
     this.scrubReadoutEl.style.color = '#ffe24a';
 
+    this.deleteEventBtn = el('button', 'ut-mini-btn ut-btn-danger', '🗑 Eliminar evento');
+    this.deleteEventBtn.type = 'button';
+    this.deleteEventBtn.disabled = true;
+    this.deleteEventBtn.addEventListener('click', () => {
+      if (this.selectedEventId) {
+        this.removeEvent(this.selectedEventId);
+        this.showStatus('Evento eliminado.');
+      }
+    });
+
     const clearBtn = el('button', 'ut-mini-btn ut-btn-danger', 'Vaciar');
     clearBtn.type = 'button';
     clearBtn.addEventListener('click', () => {
@@ -561,7 +568,7 @@ export class PatternEditorUI {
       this.renderTimeline();
       this.renderCanvas();
     });
-    tlRight.append(this.scrubReadoutEl, clearBtn);
+    tlRight.append(this.scrubReadoutEl, this.deleteEventBtn, clearBtn);
     tlHeader.append(tlLeft, tlRight);
 
     this.timelineTrackEl = el('div', 'editor-timeline');
@@ -576,21 +583,20 @@ export class PatternEditorUI {
     this.scrubSlider.value = '0';
     this.scrubSlider.setAttribute('aria-label', 'Slider de tiempo del patrón');
     this.scrubSlider.addEventListener('input', () => {
+      const next = Number(this.scrubSlider.value);
+      if (!Number.isFinite(next)) return;
       this.stopPreviewPlayback();
-      this.setScrubTime(Number(this.scrubSlider.value));
+      this.setScrubTime(next);
     });
 
     this.eventsListEl = el('div', 'ut-dock-row');
-    this.eventsListEl.style.maxHeight = '86px';
+    this.eventsListEl.style.maxHeight = '120px';
     this.eventsListEl.style.overflowY = 'auto';
 
     timelineWrap.append(tlHeader, this.timelineTrackEl, this.scrubSlider, this.eventsListEl);
 
-    // --- Pie de acciones ---
-    const footer = el('div', 'ut-dock-row');
-    footer.style.justifyContent = 'space-between';
-    footer.style.borderTop = '2px solid #2c3040';
-    footer.style.paddingTop = '10px';
+    // --- Pie de acciones sticky ---
+    const footer = el('div', 'ut-dock-row ut-modal-sticky-footer');
 
     this.statusToastEl = el('div', '', '');
     this.statusToastEl.style.fontSize = '11px';
@@ -645,7 +651,10 @@ export class PatternEditorUI {
     input.max = String(max);
     input.step = String(step);
     input.value = String(initial);
-    input.addEventListener('input', () => onChange(Number(input.value)));
+    input.addEventListener('input', () => {
+      const v = Number(input.value);
+      if (Number.isFinite(v)) onChange(v);
+    });
 
     wrap.append(lbl, input);
     return { wrap, input, valueEl };
@@ -1293,10 +1302,16 @@ export class PatternEditorUI {
       this.timelineTrackEl.append(chip);
     }
 
-    // Lista compacta inferior para seleccionar o borrar eventos con 1 clic
+    // Sincronizar botón visible "🗑 Eliminar evento" para móvil y escritorio
+    const hasSelected = Boolean(
+      this.selectedEventId && this.draft.events.some((e) => e.id === this.selectedEventId),
+    );
+    this.deleteEventBtn.disabled = !hasSelected;
+
+    // Lista inferior táctil para seleccionar o borrar eventos con 1 toque
     this.eventsListEl.textContent = '';
     if (this.draft.events.length === 0) {
-      const empty = el('span', '', 'Sin eventos todavía — haz clic sobre la caja para añadir.');
+      const empty = el('span', '', 'Sin eventos todavía — toca sobre la caja para añadir.');
       empty.style.fontSize = '11px';
       empty.style.color = '#9da3b0';
       this.eventsListEl.append(empty);
@@ -1307,12 +1322,13 @@ export class PatternEditorUI {
       const pill = el('span', '');
       pill.style.display = 'inline-flex';
       pill.style.alignItems = 'center';
-      pill.style.gap = '4px';
+      pill.style.gap = '6px';
       pill.style.border =
-        ev.id === this.selectedEventId ? '1px solid #ffe24a' : '1px solid #3c4257';
+        ev.id === this.selectedEventId ? '2px solid #ffe24a' : '1px solid #3c4257';
       pill.style.background = ev.id === this.selectedEventId ? '#1e190c' : '#0a0a10';
-      pill.style.padding = '2px 5px';
-      pill.style.fontSize = '10px';
+      pill.style.padding = '4px 8px';
+      pill.style.minHeight = '36px';
+      pill.style.fontSize = '11px';
 
       const goBtn = el('button', '', `${ev.timeSec.toFixed(2)}s ${this.describeEvent(ev)}`);
       goBtn.type = 'button';
@@ -1320,7 +1336,8 @@ export class PatternEditorUI {
       goBtn.style.border = 'none';
       goBtn.style.color = '#f7f7f2';
       goBtn.style.fontFamily = 'inherit';
-      goBtn.style.fontSize = '10px';
+      goBtn.style.fontSize = '11px';
+      goBtn.style.minHeight = '28px';
       goBtn.style.cursor = 'pointer';
       goBtn.addEventListener('click', () => {
         this.selectedEventId = ev.id;
@@ -1331,10 +1348,14 @@ export class PatternEditorUI {
       const delBtn = el('button', '', '×');
       delBtn.type = 'button';
       delBtn.title = 'Eliminar evento';
-      delBtn.style.background = 'none';
-      delBtn.style.border = 'none';
-      delBtn.style.color = '#ff6262';
+      delBtn.setAttribute('aria-label', 'Eliminar evento');
+      delBtn.style.background = '#240b0e';
+      delBtn.style.border = '1px solid #ff6262';
+      delBtn.style.color = '#ff8080';
       delBtn.style.fontWeight = '700';
+      delBtn.style.fontSize = '15px';
+      delBtn.style.minWidth = '30px';
+      delBtn.style.minHeight = '30px';
       delBtn.style.cursor = 'pointer';
       delBtn.addEventListener('click', () => this.removeEvent(ev.id));
 

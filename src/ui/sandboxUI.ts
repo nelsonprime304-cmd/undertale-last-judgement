@@ -340,11 +340,8 @@ export class SandboxUI {
 
     controlsGrid.append(slidersPanel, togglesPanel);
 
-    // Pie de acciones
-    const footer = createEl('div', 'ut-dock-row');
-    footer.style.justifyContent = 'space-between';
-    footer.style.borderTop = '2px solid #2c3040';
-    footer.style.paddingTop = '12px';
+    // Pie de acciones sticky para tener siempre a mano "Iniciar Sandbox" en móvil
+    const footer = createEl('div', 'ut-dock-row ut-modal-sticky-footer');
 
     const resetBtn = createEl('button', 'ut-mini-btn', 'Restablecer');
     resetBtn.type = 'button';
@@ -405,6 +402,7 @@ export class SandboxUI {
     input.step = String(step);
     input.addEventListener('input', () => {
       const val = Number(input.value);
+      if (!Number.isFinite(val)) return;
       valueEl.textContent = format(val);
       onChange(val);
     });
