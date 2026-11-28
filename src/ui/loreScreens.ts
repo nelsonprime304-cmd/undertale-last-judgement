@@ -74,10 +74,15 @@ export function renderJournalScreen(
   `;
 
   container.querySelector('#journal-btn-back')?.addEventListener('click', () => cb.onBackToTitle());
-  container.querySelector('#journal-btn-wipe')?.addEventListener('click', () => {
-    if (window.confirm('¿Seguro que quieres borrar todos los Resets, la memoria de Frisk y el lore guardado?')) {
-      cb.onResetAllProgress();
+  let wipeArmed = false;
+  const wipeBtn = container.querySelector('#journal-btn-wipe') as HTMLButtonElement | null;
+  wipeBtn?.addEventListener('click', () => {
+    if (!wipeArmed) {
+      wipeArmed = true;
+      wipeBtn.textContent = '¿SEGURO? PULSA OTRA VEZ';
+      return;
     }
+    cb.onResetAllProgress();
   });
 }
 

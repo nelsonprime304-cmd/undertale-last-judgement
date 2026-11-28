@@ -851,4 +851,8 @@ class LastJudgementApp {
   }
 }
 
-new LastJudgementApp();
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => new LastJudgementApp(), { once: true });
+} else {
+  new LastJudgementApp();
+}
